@@ -30,7 +30,7 @@
     td[data-editable="true"] .cell-text[contenteditable="true"]:focus, .name-value[contenteditable="true"]:focus { outline-color: #2563eb; }
     .cell-text { min-height: 1.4rem; white-space: normal; hyphens: auto; overflow-wrap: anywhere; word-break: normal; }
     .year-badge { color: #4b5563; font-weight: 600; white-space: nowrap; }
-    .year-hidden { display: none; }
+    .is-hidden { display: none; }
     .tooltip { position: fixed; display: none; pointer-events: none; background: #111827; color: white; padding: .45rem .6rem; border-radius: .45rem; font-size: .85rem; z-index: 1000; max-width: 18rem; box-shadow: 0 8px 20px #0003; }
     input[type=color] { width: 2.4rem; height: 2.4rem; padding: 0; border: 0; background: transparent; cursor: pointer; }
   </style>
@@ -64,13 +64,13 @@
   <div class="table-wrap">
     <table id="data-table">
       <colgroup>
-        {% for column in columns %}<col data-column="{{ column.name }}" style="width: {{ column.width }}px" class="{% if column.is_year %}year-hidden{% endif %}">{% endfor %}
+        {% for column in columns %}<col data-column="{{ column.name }}" style="width: {{ column.width }}px" class="{% if column.is_year %}year-column is-hidden{% endif %}">{% endfor %}
         <col data-column="actions">
       </colgroup>
       <thead>
         <tr>
           {% for column in columns %}
-            <th {% if not column.is_year %}draggable="true"{% endif %} data-column="{{ column.name }}" class="{% if column.is_year %}year-hidden{% endif %}">
+            <th {% if not column.is_year %}draggable="true"{% endif %} data-column="{{ column.name }}" class="{% if column.is_year %}year-column is-hidden{% endif %}">
               <div class="th-inner"><span>{{ column.label }}</span><span class="resize-handle"></span></div>
             </th>
           {% endfor %}
@@ -81,7 +81,7 @@
         {% for row in rows %}
           <tr class="{% if row.is_summary %}summary-row{% endif %}" data-name="{{ row.azubi_name }}" data-year="{{ row.lehrjahr }}">
             {% for column in columns %}
-              <td data-id="{{ row.id }}" data-column="{{ column.name }}" data-label="{{ column.label }}" data-name="{{ row.azubi_name }}" data-editable="{{ 'false' if row.is_summary else 'true' }}" class="{% if column.is_year %}year-hidden{% endif %}" {% if row.styles[column.name] %}style="background-color: {{ row.styles[column.name] }}"{% endif %}>
+              <td data-id="{{ row.id }}" data-column="{{ column.name }}" data-label="{{ column.label }}" data-name="{{ row.azubi_name }}" data-editable="{{ 'false' if row.is_summary else 'true' }}" class="{% if column.is_year %}year-column is-hidden{% endif %}" {% if row.styles[column.name] %}style="background-color: {{ row.styles[column.name] }}"{% endif %}>
                 {% if column.name == 'azubi_name' and not row.is_summary %}
                   <div class="cell-text"><span class="name-value" contenteditable="true">{{ row[column.name] }}</span> <span class="year-badge">({{ row.lehrjahr or '?' }})</span></div>
                 {% else %}
@@ -123,7 +123,11 @@
       modeToggle.textContent = enabled ? 'Modus: manuell eintragen' : 'Modus: Klick setzen';
       document.querySelectorAll('td[data-editable="true"] .cell-text').forEach((cell) => {
         const td = cell.closest('td');
-        const alwaysManual = td.dataset.column === 'azubi_name' || td.dataset.column === 'ausbildungsberuf' || td.dataset.column === 'lehrjahr';
+        if (td.dataset.column === 'azubi_name') {
+          cell.contentEditable = 'false';
+          return;
+        }
+        const alwaysManual = td.dataset.column === 'ausbildungsberuf' || td.dataset.column === 'lehrjahr';
         cell.contentEditable = enabled || alwaysManual ? 'true' : 'false';
       });
       document.querySelectorAll('.name-value').forEach((cell) => { cell.contentEditable = 'true'; });
@@ -156,8 +160,8 @@
     function toggleYearColumn() {
       yearVisible = !yearVisible;
       yearToggle.textContent = yearVisible ? 'Lehrjahr ausblenden' : 'Lehrjahr anzeigen';
-      document.querySelectorAll('.year-hidden').forEach((element) => {
-        element.style.display = yearVisible ? '' : 'none';
+      document.querySelectorAll('.year-column').forEach((element) => {
+        element.classList.toggle('is-hidden', !yearVisible);
       });
     }
 
@@ -165,10 +169,24 @@
     yearToggle.addEventListener('click', toggleYearColumn);
     setManualMode(false);
 
-    document.querySelectorAll('td[data-editable="true"] .cell-text, .name-value').forEach((cell) => {
+    document.querySelectorAll('.name-value').forEach((cell) => {
+      cell.addEventListener('focus', () => {
+        const badge = cell.closest('td').querySelector('.year-badge');
+        if (badge) badge.style.display = 'none';
+      });
       cell.addEventListener('blur', () => {
         const td = cell.closest('td');
-        if (!clickMode || td.dataset.column === 'azubi_name' || td.dataset.column === 'ausbildungsberuf' || td.dataset.column === 'lehrjahr') {
+        const badge = td.querySelector('.year-badge');
+        if (badge) badge.style.display = '';
+        postJson('/api/cell', {id: td.dataset.id, column: td.dataset.column, value: editableValue(td)});
+      });
+    });
+
+    document.querySelectorAll('td[data-editable="true"] .cell-text').forEach((cell) => {
+      if (cell.querySelector('.name-value')) return;
+      cell.addEventListener('blur', () => {
+        const td = cell.closest('td');
+        if (!clickMode || td.dataset.column === 'ausbildungsberuf' || td.dataset.column === 'lehrjahr') {
           postJson('/api/cell', {id: td.dataset.id, column: td.dataset.column, value: editableValue(td)});
         }
       });
