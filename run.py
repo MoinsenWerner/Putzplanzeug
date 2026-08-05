@@ -19,8 +19,10 @@ AREA_COLUMNS = range(4, 17)  # D-P
 NAME_COLUMN = 3  # C
 PROFESSION_COLUMN = 19  # S
 FIRST_APPRENTICE_ROW = 3
-DEFAULT_COLUMNS = ["azubi_name", "ausbildungsberuf"]
+DEFAULT_COLUMNS = ["azubi_name", "ausbildungsberuf", "lehrjahr"]
 DISPLAY_COLUMNS = [("azubi_name", "Azubi"), ("ausbildungsberuf", "Ausbildungsberuf")]
+YEAR_COLUMN = {"name": "lehrjahr", "label": "Lehrjahr", "is_year": True}
+PROFESSION_ORDER = ["ik", "ebt", "eat", "mechatroniker", "zerspanungsmechaniker", "tpd", "fh-dual"]
 
 
 def connect(db_path: Path) -> sqlite3.Connection:
@@ -38,10 +40,18 @@ def init_db(db_path: Path) -> None:
             CREATE TABLE IF NOT EXISTS apprentices (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 azubi_name TEXT NOT NULL,
-                ausbildungsberuf TEXT NOT NULL DEFAULT ''
+                ausbildungsberuf TEXT NOT NULL DEFAULT '',
+                lehrjahr TEXT NOT NULL DEFAULT ''
             )
             """
         )
+        apprentice_columns = {
+            row["name"] for row in connection.execute("PRAGMA table_info(apprentices)")
+        }
+        if "lehrjahr" not in apprentice_columns:
+            connection.execute(
+                "ALTER TABLE apprentices ADD COLUMN lehrjahr TEXT NOT NULL DEFAULT ''"
+            )
         connection.execute(
             """
             CREATE TABLE IF NOT EXISTS cell_styles (
@@ -66,6 +76,15 @@ def init_db(db_path: Path) -> None:
             CREATE TABLE IF NOT EXISTS profession_colors (
                 profession TEXT PRIMARY KEY,
                 bg_color TEXT NOT NULL DEFAULT '#ffffff'
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS column_layout (
+                column_name TEXT PRIMARY KEY,
+                display_order INTEGER,
+                width INTEGER
             )
             """
         )
@@ -122,6 +141,13 @@ def ensure_area_columns(connection: sqlite3.Connection, labels: list[str]) -> li
             "INSERT INTO column_labels (column_name, label) VALUES (?, ?)",
             (column_name, label),
         )
+        connection.execute(
+            """
+            INSERT OR IGNORE INTO column_layout (column_name, display_order, width)
+            VALUES (?, (SELECT COALESCE(MAX(display_order), 1) + 1 FROM column_layout), 160)
+            """,
+            (column_name,),
+        )
         columns.append(column_name)
     return columns
 
@@ -169,7 +195,7 @@ def read_workbook(path: Path) -> tuple[list[str], list[dict[str, str]]]:
             continue
         if is_summary_name(name):
             continue
-        row = {"azubi_name": name, "ausbildungsberuf": profession}
+        row = {"azubi_name": name, "ausbildungsberuf": profession, "lehrjahr": ""}
         for offset, label in enumerate(area_labels, start=4):
             row[label] = cell_text(worksheet.cell(row=row_index, column=offset).value)
         rows.append(row)
@@ -211,6 +237,7 @@ def build_summary_row(
         "id": "summary",
         "azubi_name": "eingewiesene Azubis",
         "ausbildungsberuf": "",
+        "lehrjahr": "",
         "is_summary": True,
     }
     row_count = len(rows)
@@ -219,6 +246,35 @@ def build_summary_row(
         summary[column_name] = f"{format_total(total)}/{row_count}"
     summary["styles"] = {column["name"]: "#ffb3b3" for column in columns}
     return summary
+
+
+def profession_rank(profession: str) -> int:
+    normalized = profession.strip().casefold()
+    if normalized in PROFESSION_ORDER:
+        return PROFESSION_ORDER.index(normalized)
+    for index, expected in enumerate(PROFESSION_ORDER):
+        if expected in normalized:
+            return index
+    return len(PROFESSION_ORDER)
+
+
+def year_value(value: Any) -> int:
+    try:
+        year = int(cell_text(value))
+    except ValueError:
+        return 0
+    return year if year in {1, 2, 3, 4} else 0
+
+
+def sort_apprentice_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return sorted(
+        rows,
+        key=lambda row: (
+            profession_rank(row.get("ausbildungsberuf", "")),
+            -year_value(row.get("lehrjahr", "")),
+            tuple(-ord(character.casefold()) for character in row.get("azubi_name", "")),
+        ),
+    )
 
 
 def create_app() -> Flask:
@@ -232,11 +288,32 @@ def create_app() -> Flask:
     def load_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
         with connect(app.config["DATABASE"]) as connection:
             area_columns = get_area_columns(connection)
-            columns = [
-                {"name": name, "label": label} for name, label in DISPLAY_COLUMNS
-            ] + [
-                {"name": row["column_name"], "label": row["label"]}
+            layout_rows = connection.execute(
+                "SELECT column_name, display_order, width FROM column_layout"
+            ).fetchall()
+            layout = {row["column_name"]: dict(row) for row in layout_rows}
+            base_columns = [
+                {
+                    "name": name,
+                    "label": label,
+                    "width": layout.get(name, {}).get("width") or 160,
+                }
+                for name, label in DISPLAY_COLUMNS
+            ]
+            area_column_list = [
+                {
+                    "name": row["column_name"],
+                    "label": row["label"],
+                    "width": layout.get(row["column_name"], {}).get("width") or 160,
+                    "order": layout.get(row["column_name"], {}).get("display_order") or 9999,
+                }
                 for row in area_columns
+            ]
+            area_column_list.sort(key=lambda column: column["order"])
+            columns = [
+                *base_columns,
+                *area_column_list,
+                {**YEAR_COLUMN, "width": layout.get("lehrjahr", {}).get("width") or 110},
             ]
             select_columns = ", ".join(
                 ["id", *[quote_identifier(column["name"]) for column in columns]]
@@ -260,13 +337,14 @@ def create_app() -> Flask:
         profession_color_map = {
             row["profession"]: row["bg_color"] for row in profession_colors
         }
+        rows = sort_apprentice_rows(rows)
         area_column_names = [column["name"] for column in columns if column["name"] not in DEFAULT_COLUMNS]
         for row in rows:
             profession_color = profession_color_map.get(row["ausbildungsberuf"], "")
             row["styles"] = {}
             for column in columns:
                 color = style_map.get((row["id"], column["name"]), "")
-                if column["name"] in DEFAULT_COLUMNS and profession_color:
+                if column["name"] in {"azubi_name", "ausbildungsberuf"} and profession_color:
                     color = profession_color
                 row["styles"][column["name"]] = color
 
@@ -328,6 +406,40 @@ def create_app() -> Flask:
             connection.execute(
                 f"UPDATE apprentices SET {column} = ? WHERE id = ?",
                 (value, apprentice_id),
+            )
+            connection.commit()
+        return jsonify(ok=True)
+
+    @app.post("/api/column-layout")
+    def update_column_layout():
+        data = request.get_json(force=True)
+        columns = [column for column in data.get("columns", []) if column != "lehrjahr"]
+        with connect(app.config["DATABASE"]) as connection:
+            for display_order, column_name in enumerate(columns, start=1):
+                connection.execute(
+                    """
+                    INSERT INTO column_layout (column_name, display_order)
+                    VALUES (?, ?)
+                    ON CONFLICT(column_name)
+                    DO UPDATE SET display_order = excluded.display_order
+                    """,
+                    (column_name, display_order),
+                )
+            connection.commit()
+        return jsonify(ok=True)
+
+    @app.post("/api/column-width")
+    def update_column_width():
+        data = request.get_json(force=True)
+        width = max(80, min(int(data.get("width", 160)), 800))
+        with connect(app.config["DATABASE"]) as connection:
+            connection.execute(
+                """
+                INSERT INTO column_layout (column_name, width)
+                VALUES (?, ?)
+                ON CONFLICT(column_name) DO UPDATE SET width = excluded.width
+                """,
+                (data["column"], width),
             )
             connection.commit()
         return jsonify(ok=True)
