@@ -1,6 +1,6 @@
 # Putzplanzeug
 
-Flask-Anwendung zum Importieren der Excel-Datei `Azubis-Hallen-Putzeinteilung.xlsm` und zum Bearbeiten der importierten Putzerfahrungsdaten.
+Flask-Anwendung zum Importieren der Excel-Datei `Azubis-Hallen-Putzeinteilung.xlsm` und zum Bearbeiten der importierten Putzerfahrungsdaten. Der gesamte Python-Code der Anwendung liegt in `run.py`.
 
 ## Funktionen
 
@@ -13,6 +13,7 @@ Flask-Anwendung zum Importieren der Excel-Datei `Azubis-Hallen-Putzeinteilung.xl
 - HTML-Tabelle zum direkten Bearbeiten von Zellwerten.
 - Individuell änderbare Hintergrundfarbe pro Tabellenzelle.
 - Hinzufügen und Löschen von Azubis.
+- Manueller Import der im Projektverzeichnis liegenden Datei über `GET /manual-data`, z. B. mit `wget https://putzen.extrahelden.de/manual-data`.
 
 ## Start
 
@@ -29,6 +30,5 @@ Die Anwendung läuft auf `http://0.0.0.0:4030`.
 
 ```bash
 pip install -r requirements-dev.txt
-PYTHONPATH=. pytest
-ruff check .
+ruff check run.py
 ```
