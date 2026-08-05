@@ -11,7 +11,11 @@ Flask-Anwendung zum Importieren der Excel-Datei `Azubis-Hallen-Putzeinteilung.xl
   - Ab Zeile 3, Spalte S: Ausbildungsberufe.
 - Speicherung in SQLite mit je einer Spalte für Azubi, Beruf und jeden Bereich.
 - HTML-Tabelle zum direkten Bearbeiten von Zellwerten.
-- Individuell änderbare Hintergrundfarbe pro Tabellenzelle.
+- Spalten per Drag-and-drop neu anordnen und Spaltenbreiten live per Ziehen anpassen.
+- Umschaltbarer Modus für manuelle Tastatureingabe oder schnelles Setzen/Löschen von `1` per Linksklick.
+- Individuell änderbare Hintergrundfarbe pro Tabellenzelle, auch für Mehrfachauswahl per Strg+Rechtsklick.
+- Ausbildungsberuf-Farben für die Spalten `Azubi` und `Ausbildungsberuf`.
+- Automatische rote Zusammenrechnungszeile `eingewiesene Azubis`.
 - Hinzufügen und Löschen von Azubis.
 - Manueller Import der im Projektverzeichnis liegenden Datei über `GET /manual-data`, z. B. mit `wget https://putzen.extrahelden.de/manual-data`.
 

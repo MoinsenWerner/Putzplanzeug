@@ -61,6 +61,14 @@ def init_db(db_path: Path) -> None:
             )
             """
         )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS profession_colors (
+                profession TEXT PRIMARY KEY,
+                bg_color TEXT NOT NULL DEFAULT '#ffffff'
+            )
+            """
+        )
         connection.commit()
 
 
@@ -142,6 +150,10 @@ def cell_text(value: Any) -> str:
     return "" if value is None else str(value).strip()
 
 
+def is_summary_name(name: str) -> bool:
+    return name.strip().casefold() == "eingewiesene azubis"
+
+
 def read_workbook(path: Path) -> tuple[list[str], list[dict[str, str]]]:
     workbook = load_workbook(path, data_only=True, read_only=True, keep_vba=True)
     if SHEET_NAME not in workbook.sheetnames:
@@ -154,6 +166,8 @@ def read_workbook(path: Path) -> tuple[list[str], list[dict[str, str]]]:
         name = cell_text(worksheet.cell(row=row_index, column=NAME_COLUMN).value)
         profession = cell_text(worksheet.cell(row=row_index, column=PROFESSION_COLUMN).value)
         if not name and not profession:
+            continue
+        if is_summary_name(name):
             continue
         row = {"azubi_name": name, "ausbildungsberuf": profession}
         for offset, label in enumerate(area_labels, start=4):
@@ -168,6 +182,43 @@ def import_workbook(path: Path, db_path: Path) -> int:
     with connect(db_path) as connection:
         replace_apprentices(connection, rows, area_labels)
     return len(rows)
+
+
+def numeric_value(value: Any) -> float:
+    text = cell_text(value).replace(",", ".")
+    if not text:
+        return 0.0
+    try:
+        return float(text)
+    except ValueError:
+        return 0.0
+
+
+def format_total(value: float) -> str:
+    if value.is_integer():
+        return str(int(value))
+    return f"{value:.2f}".rstrip("0").rstrip(".")
+
+
+def build_summary_row(
+    rows: list[dict[str, Any]],
+    columns: list[dict[str, str]],
+    area_column_names: list[str],
+) -> dict[str, Any] | None:
+    if not rows or not area_column_names:
+        return None
+    summary: dict[str, Any] = {
+        "id": "summary",
+        "azubi_name": "eingewiesene Azubis",
+        "ausbildungsberuf": "",
+        "is_summary": True,
+    }
+    row_count = len(rows)
+    for column_name in area_column_names:
+        total = sum(numeric_value(row.get(column_name, "")) for row in rows)
+        summary[column_name] = f"{format_total(total)}/{row_count}"
+    summary["styles"] = {column["name"]: "#ffb3b3" for column in columns}
+    return summary
 
 
 def create_app() -> Flask:
@@ -199,21 +250,57 @@ def create_app() -> Flask:
             styles = connection.execute(
                 "SELECT apprentice_id, column_name, bg_color FROM cell_styles"
             ).fetchall()
+            profession_colors = connection.execute(
+                "SELECT profession, bg_color FROM profession_colors ORDER BY profession"
+            ).fetchall()
         style_map = {
             (row["apprentice_id"], row["column_name"]): row["bg_color"]
             for row in styles
         }
+        profession_color_map = {
+            row["profession"]: row["bg_color"] for row in profession_colors
+        }
+        area_column_names = [column["name"] for column in columns if column["name"] not in DEFAULT_COLUMNS]
         for row in rows:
-            row["styles"] = {
-                column["name"]: style_map.get((row["id"], column["name"]), "#ffffff")
-                for column in columns
-            }
+            profession_color = profession_color_map.get(row["ausbildungsberuf"], "")
+            row["styles"] = {}
+            for column in columns:
+                color = style_map.get((row["id"], column["name"]), "")
+                if column["name"] in DEFAULT_COLUMNS and profession_color:
+                    color = profession_color
+                row["styles"][column["name"]] = color
+
+        summary = build_summary_row(rows, columns, area_column_names)
+        if summary:
+            rows.append(summary)
         return columns, rows
 
     @app.get("/")
     def index():
         columns, rows = load_table()
         return render_template("index.html", columns=columns, rows=rows)
+
+    @app.get("/profession-colors")
+    def profession_colors():
+        with connect(app.config["DATABASE"]) as connection:
+            professions = [
+                row["ausbildungsberuf"]
+                for row in connection.execute(
+                    """
+                    SELECT DISTINCT ausbildungsberuf
+                    FROM apprentices
+                    WHERE ausbildungsberuf != ''
+                    ORDER BY ausbildungsberuf
+                    """
+                )
+            ]
+            colors = {
+                row["profession"]: row["bg_color"]
+                for row in connection.execute("SELECT profession, bg_color FROM profession_colors")
+            }
+        return render_template(
+            "profession_colors.html", professions=professions, colors=colors
+        )
 
     @app.get("/manual-data")
     def manual_data():
@@ -248,14 +335,36 @@ def create_app() -> Flask:
     @app.post("/api/color")
     def update_color():
         data = request.get_json(force=True)
+        updates = data.get("updates") or [data]
+        with connect(app.config["DATABASE"]) as connection:
+            for update in updates:
+                connection.execute(
+                    """
+                    INSERT INTO cell_styles (apprentice_id, column_name, bg_color)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(apprentice_id, column_name)
+                    DO UPDATE SET bg_color = excluded.bg_color
+                    """,
+                    (
+                        int(update["id"]),
+                        update["column"],
+                        update.get("color", data.get("color", "#ffffff")),
+                    ),
+                )
+            connection.commit()
+        return jsonify(ok=True)
+
+    @app.post("/api/profession-color")
+    def update_profession_color():
+        data = request.get_json(force=True)
         with connect(app.config["DATABASE"]) as connection:
             connection.execute(
                 """
-                INSERT INTO cell_styles (apprentice_id, column_name, bg_color)
-                VALUES (?, ?, ?)
-                ON CONFLICT(apprentice_id, column_name) DO UPDATE SET bg_color = excluded.bg_color
+                INSERT INTO profession_colors (profession, bg_color)
+                VALUES (?, ?)
+                ON CONFLICT(profession) DO UPDATE SET bg_color = excluded.bg_color
                 """,
-                (int(data["id"]), data["column"], data.get("color", "#ffffff")),
+                (data["profession"], data.get("color", "#ffffff")),
             )
             connection.commit()
         return jsonify(ok=True)
