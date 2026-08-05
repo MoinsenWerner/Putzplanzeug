@@ -137,10 +137,32 @@
       return [...document.querySelectorAll('td[data-editable="true"]')];
     }
 
+    function normalizeSingleLine(value) {
+      return value.replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
+    }
+
     function editableValue(td) {
       const nameValue = td.querySelector('.name-value');
-      if (nameValue) return nameValue.innerText.trim();
-      return td.querySelector('.cell-text').innerText.trim();
+      if (nameValue) return normalizeSingleLine(nameValue.innerText);
+      return normalizeSingleLine(td.querySelector('.cell-text').innerText);
+    }
+
+    function installSingleLineEditing(cell) {
+      cell.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          cell.blur();
+        }
+      });
+      cell.addEventListener('paste', (event) => {
+        event.preventDefault();
+        const text = normalizeSingleLine(event.clipboardData.getData('text/plain'));
+        document.execCommand('insertText', false, text);
+      });
+      cell.addEventListener('input', () => {
+        const normalized = normalizeSingleLine(cell.innerText);
+        if (cell.innerText !== normalized) cell.innerText = normalized;
+      });
     }
 
     function updateCell(td, value) {
@@ -170,6 +192,7 @@
     setManualMode(false);
 
     document.querySelectorAll('.name-value').forEach((cell) => {
+      installSingleLineEditing(cell);
       cell.addEventListener('focus', () => {
         const badge = cell.closest('td').querySelector('.year-badge');
         if (badge) badge.style.display = 'none';
@@ -184,6 +207,7 @@
 
     document.querySelectorAll('td[data-editable="true"] .cell-text').forEach((cell) => {
       if (cell.querySelector('.name-value')) return;
+      installSingleLineEditing(cell);
       cell.addEventListener('blur', () => {
         const td = cell.closest('td');
         if (!clickMode || td.dataset.column === 'ausbildungsberuf' || td.dataset.column === 'lehrjahr') {
