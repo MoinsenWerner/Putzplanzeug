@@ -297,22 +297,28 @@ def create_app() -> Flask:
                     "name": name,
                     "label": label,
                     "width": layout.get(name, {}).get("width") or 160,
+                    "default_order": index,
                 }
-                for name, label in DISPLAY_COLUMNS
+                for index, (name, label) in enumerate(DISPLAY_COLUMNS, start=1)
             ]
             area_column_list = [
                 {
                     "name": row["column_name"],
                     "label": row["label"],
                     "width": layout.get(row["column_name"], {}).get("width") or 160,
-                    "order": layout.get(row["column_name"], {}).get("display_order") or 9999,
+                    "default_order": index,
                 }
-                for row in area_columns
+                for index, row in enumerate(area_columns, start=len(DISPLAY_COLUMNS) + 1)
             ]
-            area_column_list.sort(key=lambda column: column["order"])
+            sortable_columns = [*base_columns, *area_column_list]
+            sortable_columns.sort(
+                key=lambda column: (
+                    layout.get(column["name"], {}).get("display_order")
+                    or column["default_order"]
+                )
+            )
             columns = [
-                *base_columns,
-                *area_column_list,
+                *sortable_columns,
                 {**YEAR_COLUMN, "width": layout.get("lehrjahr", {}).get("width") or 110},
             ]
             select_columns = ", ".join(
