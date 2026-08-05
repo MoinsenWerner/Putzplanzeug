@@ -183,7 +183,10 @@ def create_app() -> Flask:
             area_columns = get_area_columns(connection)
             columns = [
                 {"name": name, "label": label} for name, label in DISPLAY_COLUMNS
-            ] + [dict(row) for row in area_columns]
+            ] + [
+                {"name": row["column_name"], "label": row["label"]}
+                for row in area_columns
+            ]
             select_columns = ", ".join(
                 ["id", *[quote_identifier(column["name"]) for column in columns]]
             )
