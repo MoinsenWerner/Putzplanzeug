@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Putzplanzeug</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 2rem; background: #f7f7fb; color: #1f2937; }
+    header { display: flex; gap: 1rem; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+    form, .toolbar { display: flex; gap: .75rem; align-items: center; flex-wrap: wrap; }
+    button, input[type=file]::file-selector-button { border: 0; border-radius: .5rem; padding: .65rem .9rem; background: #2563eb; color: white; cursor: pointer; }
+    button.delete { background: #dc2626; }
+    table { width: 100%; border-collapse: collapse; margin-top: 1.5rem; background: white; box-shadow: 0 10px 30px #0001; }
+    th, td { border: 1px solid #e5e7eb; padding: .5rem; min-width: 9rem; vertical-align: top; }
+    th { background: #111827; color: white; position: sticky; top: 0; }
+    td[contenteditable="true"] { outline: 2px solid transparent; }
+    td[contenteditable="true"]:focus { outline-color: #2563eb; }
+    .cell-tools { display: flex; gap: .4rem; align-items: center; }
+    .cell-text { min-height: 1.4rem; }
+    input[type=color] { width: 2rem; height: 2rem; padding: 0; border: 0; background: transparent; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Putzplanzeug</h1>
+      <p>Excel-Datei importieren, Daten direkt bearbeiten und Zellfarben setzen.</p>
+    </div>
+    <div class="toolbar">
+      <form action="{{ url_for('upload_import') }}" method="post" enctype="multipart/form-data">
+        <input type="file" name="workbook" accept=".xlsx,.xlsm" required>
+        <button type="submit">Excel importieren</button>
+      </form>
+      <form action="{{ url_for('add_apprentice') }}" method="post">
+        <button type="submit">Azubi hinzufügen</button>
+      </form>
+    </div>
+  </header>
+
+  <table>
+    <thead>
+      <tr>
+        {% for column in columns %}<th>{{ column.label }}</th>{% endfor %}
+        <th>Aktionen</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+        <tr>
+          {% for column in columns %}
+            <td style="background-color: {{ row.styles[column.name] }}">
+              <div class="cell-tools">
+                <input type="color" value="{{ row.styles[column.name] }}" data-id="{{ row.id }}" data-column="{{ column.name }}" aria-label="Farbe für {{ column.label }}">
+                <div class="cell-text" contenteditable="true" data-id="{{ row.id }}" data-column="{{ column.name }}">{{ row[column.name] }}</div>
+              </div>
+            </td>
+          {% endfor %}
+          <td>
+            <form action="{{ url_for('delete_apprentice', apprentice_id=row.id) }}" method="post">
+              <button class="delete" type="submit">Löschen</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  <script>
+    async function postJson(url, payload) {
+      await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)});
+    }
+    document.querySelectorAll('[contenteditable="true"]').forEach((cell) => {
+      cell.addEventListener('blur', () => postJson('/api/cell', {id: cell.dataset.id, column: cell.dataset.column, value: cell.innerText.trim()}));
+    });
+    document.querySelectorAll('input[type="color"]').forEach((input) => {
+      input.addEventListener('input', () => {
+        input.closest('td').style.backgroundColor = input.value;
+        postJson('/api/color', {id: input.dataset.id, column: input.dataset.column, color: input.value});
+      });
+    });
+  </script>
+</body>
+</html>
