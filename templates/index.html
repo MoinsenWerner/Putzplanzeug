@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Putzplanzeug</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 2rem; background: #f7f7fb; color: #1f2937; }
+    header { display: flex; gap: 1rem; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+    form, .toolbar { display: flex; gap: .75rem; align-items: center; flex-wrap: wrap; }
+    a, button, input[type=file]::file-selector-button { border: 0; border-radius: .5rem; padding: .65rem .9rem; background: #2563eb; color: white; cursor: pointer; text-decoration: none; }
+    button.secondary, a.secondary { background: #4b5563; }
+    button.delete { background: #dc2626; }
+    .color-panel { display: flex; align-items: center; gap: .75rem; margin-top: 1rem; padding: .75rem; background: white; border-radius: .75rem; box-shadow: 0 10px 30px #0001; }
+    .table-wrap { overflow: auto; margin-top: 1.5rem; background: white; box-shadow: 0 10px 30px #0001; }
+    table { border-collapse: collapse; width: max-content; min-width: 100%; table-layout: fixed; }
+    col { width: 10rem; }
+    th, td { border: 1px solid #e5e7eb; padding: .5rem; min-width: 5rem; vertical-align: top; hyphens: auto; overflow-wrap: anywhere; word-break: normal; }
+    th { background: #111827; color: white; position: sticky; top: 0; user-select: none; z-index: 1; }
+    th.dragging { opacity: .55; }
+    th.drop-target { outline: 3px solid #60a5fa; }
+    .resize-handle { position: absolute; top: 0; right: -4px; width: 8px; height: 100%; cursor: col-resize; }
+    .th-inner { position: relative; min-height: 2rem; display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+    tbody tr:nth-child(even):not(.summary-row) td:not([style*="background-color"]) { background: #f3f4f6; }
+    tbody tr:nth-child(odd):not(.summary-row) td:not([style*="background-color"]) { background: #ffffff; }
+    .summary-row td { background: #ffb3b3 !important; font-weight: 700; }
+    td.selected { box-shadow: inset 0 0 0 3px #2563eb; }
+    td[data-editable="true"] { cursor: pointer; }
+    td[data-editable="true"] .cell-text[contenteditable="true"], .name-value[contenteditable="true"] { outline: 2px solid transparent; }
+    td[data-editable="true"] .cell-text[contenteditable="true"]:focus, .name-value[contenteditable="true"]:focus { outline-color: #2563eb; }
+    .cell-text { min-height: 1.4rem; white-space: normal; hyphens: auto; overflow-wrap: anywhere; word-break: normal; }
+    .year-badge { color: #4b5563; font-weight: 600; white-space: nowrap; }
+    .year-hidden { display: none; }
+    .tooltip { position: fixed; display: none; pointer-events: none; background: #111827; color: white; padding: .45rem .6rem; border-radius: .45rem; font-size: .85rem; z-index: 1000; max-width: 18rem; box-shadow: 0 8px 20px #0003; }
+    input[type=color] { width: 2.4rem; height: 2.4rem; padding: 0; border: 0; background: transparent; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Putzplanzeug</h1>
+      <p>Excel-Datei importieren, Daten direkt bearbeiten und Zellfarben setzen.</p>
+    </div>
+    <div class="toolbar">
+      <form action="{{ url_for('upload_import') }}" method="post" enctype="multipart/form-data">
+        <input type="file" name="workbook" accept=".xlsx,.xlsm" required>
+        <button type="submit">Excel importieren</button>
+      </form>
+      <form action="{{ url_for('add_apprentice') }}" method="post">
+        <button type="submit">Azubi hinzufügen</button>
+      </form>
+      <a class="secondary" href="{{ url_for('profession_colors') }}">Berufsfarben</a>
+      <button class="secondary" id="mode-toggle" type="button">Modus: Klick setzen</button>
+      <button class="secondary" id="year-toggle" type="button">Lehrjahr anzeigen</button>
+    </div>
+  </header>
+
+  <div class="color-panel">
+    <strong>Zellfarbe für Auswahl:</strong>
+    <input id="bulk-color" type="color" value="#ffffff">
+    <span>Rechtsklick auf Bereichszellen wählt sie aus; mit Strg mehrere Zellen auswählen.</span>
+  </div>
+
+  <div class="table-wrap">
+    <table id="data-table">
+      <colgroup>
+        {% for column in columns %}<col data-column="{{ column.name }}" style="width: {{ column.width }}px" class="{% if column.is_year %}year-hidden{% endif %}">{% endfor %}
+        <col data-column="actions">
+      </colgroup>
+      <thead>
+        <tr>
+          {% for column in columns %}
+            <th {% if not column.is_year %}draggable="true"{% endif %} data-column="{{ column.name }}" class="{% if column.is_year %}year-hidden{% endif %}">
+              <div class="th-inner"><span>{{ column.label }}</span><span class="resize-handle"></span></div>
+            </th>
+          {% endfor %}
+          <th data-column="actions"><div class="th-inner"><span>Aktionen</span></div></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+          <tr class="{% if row.is_summary %}summary-row{% endif %}" data-name="{{ row.azubi_name }}" data-year="{{ row.lehrjahr }}">
+            {% for column in columns %}
+              <td data-id="{{ row.id }}" data-column="{{ column.name }}" data-label="{{ column.label }}" data-name="{{ row.azubi_name }}" data-editable="{{ 'false' if row.is_summary else 'true' }}" class="{% if column.is_year %}year-hidden{% endif %}" {% if row.styles[column.name] %}style="background-color: {{ row.styles[column.name] }}"{% endif %}>
+                {% if column.name == 'azubi_name' and not row.is_summary %}
+                  <div class="cell-text"><span class="name-value" contenteditable="true">{{ row[column.name] }}</span> <span class="year-badge">({{ row.lehrjahr or '?' }})</span></div>
+                {% else %}
+                  <div class="cell-text" {% if not row.is_summary %}contenteditable="true"{% endif %}>{{ row[column.name] }}</div>
+                {% endif %}
+              </td>
+            {% endfor %}
+            <td data-column="actions">
+              {% if not row.is_summary %}
+                <form action="{{ url_for('delete_apprentice', apprentice_id=row.id) }}" method="post">
+                  <button class="delete" type="submit">Löschen</button>
+                </form>
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="tooltip" id="cell-tooltip"></div>
+
+  <script>
+    const table = document.querySelector('#data-table');
+    const modeToggle = document.querySelector('#mode-toggle');
+    const yearToggle = document.querySelector('#year-toggle');
+    const bulkColor = document.querySelector('#bulk-color');
+    const tooltip = document.querySelector('#cell-tooltip');
+    let clickMode = true;
+    let draggedColumn = null;
+    let selectedCells = new Set();
+    let yearVisible = false;
+
+    async function postJson(url, payload) {
+      await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)});
+    }
+
+    function setManualMode(enabled) {
+      clickMode = !enabled;
+      modeToggle.textContent = enabled ? 'Modus: manuell eintragen' : 'Modus: Klick setzen';
+      document.querySelectorAll('td[data-editable="true"] .cell-text').forEach((cell) => {
+        const td = cell.closest('td');
+        const alwaysManual = td.dataset.column === 'azubi_name' || td.dataset.column === 'ausbildungsberuf' || td.dataset.column === 'lehrjahr';
+        cell.contentEditable = enabled || alwaysManual ? 'true' : 'false';
+      });
+      document.querySelectorAll('.name-value').forEach((cell) => { cell.contentEditable = 'true'; });
+    }
+
+    function dataCells() {
+      return [...document.querySelectorAll('td[data-editable="true"]')];
+    }
+
+    function editableValue(td) {
+      const nameValue = td.querySelector('.name-value');
+      if (nameValue) return nameValue.innerText.trim();
+      return td.querySelector('.cell-text').innerText.trim();
+    }
+
+    function updateCell(td, value) {
+      const nameValue = td.querySelector('.name-value');
+      if (nameValue) nameValue.innerText = value;
+      else td.querySelector('.cell-text').innerText = value;
+      postJson('/api/cell', {id: td.dataset.id, column: td.dataset.column, value});
+    }
+
+    function saveColumnOrder() {
+      const columns = [...table.querySelectorAll('thead th[data-column]')]
+        .map((th) => th.dataset.column)
+        .filter((column) => column !== 'actions' && column !== 'lehrjahr');
+      postJson('/api/column-layout', {columns});
+    }
+
+    function toggleYearColumn() {
+      yearVisible = !yearVisible;
+      yearToggle.textContent = yearVisible ? 'Lehrjahr ausblenden' : 'Lehrjahr anzeigen';
+      document.querySelectorAll('.year-hidden').forEach((element) => {
+        element.style.display = yearVisible ? '' : 'none';
+      });
+    }
+
+    modeToggle.addEventListener('click', () => setManualMode(clickMode));
+    yearToggle.addEventListener('click', toggleYearColumn);
+    setManualMode(false);
+
+    document.querySelectorAll('td[data-editable="true"] .cell-text, .name-value').forEach((cell) => {
+      cell.addEventListener('blur', () => {
+        const td = cell.closest('td');
+        if (!clickMode || td.dataset.column === 'azubi_name' || td.dataset.column === 'ausbildungsberuf' || td.dataset.column === 'lehrjahr') {
+          postJson('/api/cell', {id: td.dataset.id, column: td.dataset.column, value: editableValue(td)});
+        }
+      });
+    });
+
+    dataCells().forEach((td) => {
+      td.addEventListener('click', (event) => {
+        if (!clickMode || event.button !== 0) return;
+        if (td.dataset.column === 'azubi_name' || td.dataset.column === 'ausbildungsberuf' || td.dataset.column === 'lehrjahr') return;
+        const currentValue = editableValue(td);
+        if (currentValue === '') updateCell(td, '1');
+        if (currentValue === '1') updateCell(td, '');
+      });
+      td.addEventListener('contextmenu', (event) => {
+        event.preventDefault();
+        if (td.dataset.column === 'azubi_name' || td.dataset.column === 'ausbildungsberuf' || td.dataset.column === 'lehrjahr') return;
+        if (!event.ctrlKey) {
+          selectedCells.forEach((cell) => cell.classList.remove('selected'));
+          selectedCells = new Set();
+        }
+        td.classList.toggle('selected');
+        if (td.classList.contains('selected')) selectedCells.add(td);
+        else selectedCells.delete(td);
+      });
+      td.addEventListener('mousemove', (event) => {
+        const value = editableValue(td) || '(leer)';
+        tooltip.innerHTML = `<strong>${td.dataset.name}</strong><br>${td.dataset.label}: ${value}`;
+        tooltip.style.left = `${event.clientX + 14}px`;
+        tooltip.style.top = `${event.clientY + 14}px`;
+        tooltip.style.display = 'block';
+      });
+      td.addEventListener('mouseleave', () => { tooltip.style.display = 'none'; });
+    });
+
+    bulkColor.addEventListener('input', () => {
+      const updates = [...selectedCells].map((td) => ({id: td.dataset.id, column: td.dataset.column, color: bulkColor.value}));
+      selectedCells.forEach((td) => { td.style.backgroundColor = bulkColor.value; });
+      if (updates.length) postJson('/api/color', {updates});
+    });
+
+    document.querySelectorAll('th[draggable="true"]').forEach((th) => {
+      th.addEventListener('dragstart', () => { draggedColumn = th.cellIndex; th.classList.add('dragging'); });
+      th.addEventListener('dragend', () => { th.classList.remove('dragging'); draggedColumn = null; document.querySelectorAll('.drop-target').forEach((el) => el.classList.remove('drop-target')); });
+      th.addEventListener('dragover', (event) => { event.preventDefault(); th.classList.add('drop-target'); });
+      th.addEventListener('dragleave', () => th.classList.remove('drop-target'));
+      th.addEventListener('drop', (event) => {
+        event.preventDefault();
+        th.classList.remove('drop-target');
+        moveColumn(draggedColumn, th.cellIndex);
+        saveColumnOrder();
+      });
+    });
+
+    function moveColumn(fromIndex, toIndex) {
+      if (fromIndex === null || fromIndex === toIndex) return;
+      [...table.rows].forEach((row) => {
+        const cells = row.children;
+        const moved = cells[fromIndex];
+        const reference = fromIndex < toIndex ? cells[toIndex].nextSibling : cells[toIndex];
+        row.insertBefore(moved, reference);
+      });
+      const cols = table.querySelector('colgroup');
+      const movedCol = cols.children[fromIndex];
+      const referenceCol = fromIndex < toIndex ? cols.children[toIndex].nextSibling : cols.children[toIndex];
+      cols.insertBefore(movedCol, referenceCol);
+      const yearTh = table.querySelector('thead th[data-column="lehrjahr"]');
+      const actionTh = table.querySelector('thead th[data-column="actions"]');
+      if (yearTh && actionTh && yearTh.nextElementSibling !== actionTh) {
+        [...table.rows].forEach((row) => row.insertBefore(row.querySelector('[data-column="lehrjahr"]'), row.querySelector('[data-column="actions"]')));
+        table.querySelector('colgroup').insertBefore(table.querySelector('col[data-column="lehrjahr"]'), table.querySelector('col[data-column="actions"]'));
+      }
+    }
+
+    document.querySelectorAll('.resize-handle').forEach((handle) => {
+      handle.addEventListener('mousedown', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        const th = handle.closest('th');
+        const col = table.querySelectorAll('col')[th.cellIndex];
+        const startX = event.clientX;
+        const startWidth = th.offsetWidth;
+        function resize(moveEvent) {
+          const width = Math.max(80, startWidth + moveEvent.clientX - startX);
+          col.style.width = `${width}px`;
+        }
+        function stop() {
+          document.removeEventListener('mousemove', resize);
+          document.removeEventListener('mouseup', stop);
+          postJson('/api/column-width', {column: th.dataset.column, width: parseInt(col.style.width, 10) || th.offsetWidth});
+        }
+        document.addEventListener('mousemove', resize);
+        document.addEventListener('mouseup', stop);
+      });
+    });
+  </script>
+</body>
+</html>
